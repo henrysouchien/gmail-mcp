@@ -28,9 +28,8 @@ MCP server for Gmail operations.
 ```bash
 git clone https://github.com/<your-user>/gmail-mcp.git
 cd gmail-mcp
-python3 -m venv venv
-source venv/bin/activate
-pip install -e .
+"$(uv python find --system --managed-python 3.13.15)" -m venv --copies venv
+venv/bin/python -m pip install -e .
 ```
 
 ### Authentication
@@ -43,8 +42,7 @@ chmod 600 ~/.config/gmail-mcp/gmail_credentials.json
 ```
 2. Run initial authentication once:
 ```bash
-source venv/bin/activate
-python -c "from src import gmail_client; gmail_client.authenticate()"
+venv/bin/python -c "from src import gmail_client; gmail_client.authenticate()"
 ```
 3. Complete browser consent. The token cache is written to
    `~/.config/gmail-mcp/gmail_token.pickle` with mode `0600`.
@@ -70,9 +68,8 @@ Add to `~/.claude.json`:
 ## Development
 
 ```bash
-source venv/bin/activate
-python -c "from src.server import mcp; print([t.name for t in mcp._tool_manager._tools.values()])"
-python run_server.py
+venv/bin/python -c "from src.server import mcp; print([t.name for t in mcp._tool_manager._tools.values()])"
+venv/bin/python run_server.py
 ```
 
 ## License
