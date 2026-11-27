@@ -7,7 +7,7 @@ def test_gmail_create_draft_composes_without_sending(monkeypatch) -> None:
     calls: list[tuple[str, object]] = []
     service = object()
 
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
     monkeypatch.setattr(
         server.gmail_client,
         "create_message",
@@ -46,7 +46,7 @@ def test_gmail_create_reply_draft_composes_without_sending(monkeypatch) -> None:
         "references": "",
     }
 
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
     monkeypatch.setattr(server.gmail_client, "get_message", lambda svc, message_id: original)
     monkeypatch.setattr(
         server.gmail_client,
@@ -75,7 +75,7 @@ def test_gmail_create_reply_draft_composes_without_sending(monkeypatch) -> None:
 
 
 def test_gmail_send_draft_requires_confirm_token_before_sending(monkeypatch) -> None:
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: (_ for _ in ()).throw(AssertionError("no send")))
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: (_ for _ in ()).throw(AssertionError("no send")))
 
     result = server.gmail_send_draft("draft-1")
 
@@ -92,7 +92,7 @@ def test_gmail_send_draft_sends_existing_draft_with_confirm_token(monkeypatch) -
     calls: list[tuple[str, object]] = []
     service = object()
 
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
     monkeypatch.setattr(
         server.gmail_client,
         "send_draft",
@@ -108,7 +108,7 @@ def test_gmail_send_draft_sends_existing_draft_with_confirm_token(monkeypatch) -
 def test_gmail_send_draft_error_uses_structured_envelope(monkeypatch) -> None:
     service = object()
 
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
     monkeypatch.setattr(
         server.gmail_client,
         "send_draft",
@@ -130,7 +130,7 @@ def test_gmail_send_draft_error_uses_structured_envelope(monkeypatch) -> None:
 def test_gmail_label_error_uses_structured_envelope(monkeypatch) -> None:
     service = object()
 
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
     monkeypatch.setattr(server.gmail_client, "get_label_id", lambda svc, label: None)
 
     result = server.gmail_list_inbox(label="Missing")
@@ -148,7 +148,7 @@ def test_gmail_delete_email_returns_restore_token_and_restore_untrashes(monkeypa
     calls: list[tuple[str, object]] = []
     service = object()
 
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
     monkeypatch.setattr(
         server.gmail_client,
         "trash_message",
@@ -182,7 +182,7 @@ def test_gmail_manage_labels_returns_restore_token_and_undo_swaps_labels(monkeyp
     calls: list[tuple[str, object]] = []
     service = object()
 
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
     monkeypatch.setattr(
         server.gmail_client,
         "get_label_id",
@@ -241,7 +241,7 @@ def test_gmail_manage_labels_bulk_reports_partial_failures(monkeypatch) -> None:
     calls: list[tuple[str, object]] = []
     service = object()
 
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
     monkeypatch.setattr(
         server.gmail_client,
         "get_label_id",

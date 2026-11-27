@@ -124,11 +124,7 @@ class _FakeService:
 
 
 def _enable_filter_scope(monkeypatch) -> None:
-    monkeypatch.setattr(
-        server.gmail_client,
-        "token_scopes",
-        lambda: [gmail_client.SETTINGS_SCOPE],
-    )
+    monkeypatch.setattr(server.gmail_client, "token_scopes", lambda account=None: [gmail_client.SETTINGS_SCOPE])
 
 
 def test_create_label_low_level_exact_payload() -> None:
@@ -234,11 +230,7 @@ def test_resolve_or_create_label_existing_missing_and_409_race() -> None:
 
 def test_gmail_create_label_validation_and_existing_visibility_message(monkeypatch) -> None:
     auth_calls = []
-    monkeypatch.setattr(
-        server.gmail_client,
-        "authenticate",
-        lambda: auth_calls.append("authenticate") or object(),
-    )
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: auth_calls.append("authenticate") or object())
 
     empty = server.gmail_create_label("   ")
     bad_message = server.gmail_create_label("Work", message_list_visibility="sometimes")
@@ -270,7 +262,7 @@ def test_gmail_create_filter_happy_path_dedup_and_convenience_actions(monkeypatc
     created_labels = []
     filter_calls = []
     _enable_filter_scope(monkeypatch)
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
 
     def get_label_id(_service, name):
         return {
@@ -346,7 +338,7 @@ def test_gmail_create_filter_rejects_empty_criteria_or_action_without_mutation(m
     service = object()
     mutations = []
     _enable_filter_scope(monkeypatch)
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
     monkeypatch.setattr(server.gmail_client, "get_label_id", lambda _service, name: None)
     monkeypatch.setattr(
         server.gmail_client,
@@ -370,7 +362,7 @@ def test_gmail_create_filter_rejects_empty_criteria_or_action_without_mutation(m
 def test_gmail_create_filter_missing_remove_label_creates_nothing(monkeypatch) -> None:
     mutations = []
     _enable_filter_scope(monkeypatch)
-    monkeypatch.setattr(server.gmail_client, "authenticate", object)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: object())
     monkeypatch.setattr(server.gmail_client, "get_label_id", lambda service, name: None)
     monkeypatch.setattr(
         server.gmail_client,
@@ -397,7 +389,7 @@ def test_gmail_create_filter_conflicting_system_and_user_labels_create_nothing(m
     mutations = []
     service = object()
     _enable_filter_scope(monkeypatch)
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
 
     def get_label_id(_service, name):
         return {"inbox": "INBOX", "projects": "Label_projects"}.get(name.lower())
@@ -432,8 +424,8 @@ def test_gmail_create_filter_conflicting_system_and_user_labels_create_nothing(m
 
 def test_gmail_create_filter_scope_missing_precedes_mutation(monkeypatch) -> None:
     mutations = []
-    monkeypatch.setattr(server.gmail_client, "authenticate", object)
-    monkeypatch.setattr(server.gmail_client, "token_scopes", lambda: [])
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: object())
+    monkeypatch.setattr(server.gmail_client, "token_scopes", lambda account=None: [])
     monkeypatch.setattr(
         server.gmail_client,
         "resolve_or_create_label",
@@ -459,7 +451,7 @@ def test_gmail_create_filter_duplicate_returns_existing_without_create(monkeypat
     service = object()
     create_calls = []
     _enable_filter_scope(monkeypatch)
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
     monkeypatch.setattr(
         server.gmail_client,
         "get_label_id",
@@ -497,7 +489,7 @@ def test_gmail_create_filter_duplicate_returns_existing_without_create(monkeypat
 def test_gmail_list_filters_annotation_and_missing_scope(monkeypatch) -> None:
     service = object()
     _enable_filter_scope(monkeypatch)
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
     monkeypatch.setattr(
         server.gmail_client,
         "get_labels",
@@ -541,7 +533,7 @@ def test_gmail_list_filters_annotation_and_missing_scope(monkeypatch) -> None:
         ],
     }
 
-    monkeypatch.setattr(server.gmail_client, "token_scopes", lambda: [])
+    monkeypatch.setattr(server.gmail_client, "token_scopes", lambda account=None: [])
     missing = server.gmail_list_filters()
     assert missing["error_class"] == "ReauthRequired"
 
@@ -555,7 +547,7 @@ def test_gmail_delete_filter_dry_run_real_404_and_scope_missing(monkeypatch) -> 
     }
     delete_calls = []
     _enable_filter_scope(monkeypatch)
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda: service)
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: service)
     monkeypatch.setattr(
         server.gmail_client,
         "get_filter",
@@ -592,7 +584,7 @@ def test_gmail_delete_filter_dry_run_real_404_and_scope_missing(monkeypatch) -> 
         {"name": "gmail_list_filters", "args": {}}
     ]
 
-    monkeypatch.setattr(server.gmail_client, "token_scopes", lambda: [])
+    monkeypatch.setattr(server.gmail_client, "token_scopes", lambda account=None: [])
     scope_missing = server.gmail_delete_filter("filter-1")
     assert scope_missing["error_class"] == "ReauthRequired"
 

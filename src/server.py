@@ -13,7 +13,13 @@ from mcp.server.fastmcp import FastMCP
 from . import gmail_client
 
 # Create the MCP server
-mcp = FastMCP("gmail-mcp")
+mcp = FastMCP(
+    "gmail-mcp",
+    instructions=(
+        "gmail_* tools act on the default Gmail account unless `account` "
+        "(an email from gmail_list_accounts) is given."
+    ),
+)
 
 
 @dataclass
@@ -60,23 +66,24 @@ def _label_not_found(label_name: str) -> dict[str, Any]:
 _SETTINGS_SCOPE = gmail_client.SETTINGS_SCOPE
 
 
-def _reauth_required_envelope() -> dict[str, Any]:
+def _reauth_required_envelope(account: str | None = None) -> dict[str, Any]:
+    token_file = gmail_client.account_files(account)[1]
     return ToolError(
         error_class="ReauthRequired",
         message=(
             f"Filter management requires the {_SETTINGS_SCOPE} OAuth scope, which the current "
-            f"token lacks. Re-authenticate: back up and remove {gmail_client.TOKEN_FILE}, then "
-            "re-run the OAuth flow (account hc@henrychien.com) to mint a token with all scopes."
+            f"token lacks. Re-authenticate: back up and remove {token_file}, then "
+            "re-run the OAuth flow for that account to mint a token with all scopes."
         ),
         suggested_tool_calls=[],
     ).to_envelope()
 
 
-def _settings_scope_ok() -> bool:
-    return _SETTINGS_SCOPE in gmail_client.token_scopes()
+def _settings_scope_ok(account: str | None = None) -> bool:
+    return _SETTINGS_SCOPE in gmail_client.token_scopes(account)
 
 
-def _filter_exception_envelope(exc: Exception) -> dict[str, Any]:
+def _filter_exception_envelope(exc: Exception, account: str | None = None) -> dict[str, Any]:
     content = getattr(exc, "content", None)
     text = ""
     if content:
@@ -91,7 +98,7 @@ def _filter_exception_envelope(exc: Exception) -> dict[str, Any]:
         or "access_token_scope_insufficient" in text
         or "insufficientpermissions" in text
     ):
-        return _reauth_required_envelope()
+        return _reauth_required_envelope(account)
     return _exception_envelope(exc)
 
 
@@ -113,8 +120,11 @@ def _draft_confirm_token(draft_id: str) -> str:
     return f"gmail:{digest[:16]}"
 
 
-def _draft_send_confirmation(draft_id: str) -> dict[str, Any]:
+def _draft_send_confirmation(draft_id: str, account: str | None = None) -> dict[str, Any]:
     confirm_token = _draft_confirm_token(draft_id)
+    arguments = {"draft_id": draft_id, "confirm_token": confirm_token}
+    if account:
+        arguments["account"] = account
     return {
         "status": "confirmation_required",
         "draft_id": draft_id,
@@ -122,7 +132,7 @@ def _draft_send_confirmation(draft_id: str) -> dict[str, Any]:
         "next_actions": [
             {
                 "tool": "gmail_send_draft",
-                "arguments": {"draft_id": draft_id, "confirm_token": confirm_token},
+                "arguments": arguments,
                 "reason": "Send this draft after reviewing it.",
             }
         ],
@@ -175,16 +185,36 @@ def _parse_restore_token(restore_token: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def gmail_list_labels() -> str | dict:
+def gmail_list_accounts() -> dict:
+    """
+    List the Gmail accounts this server can act on.
+
+    Every gmail_* tool takes an optional `account` email; the account marked
+    default is used when it is omitted.
+
+    Sibling tools: gmail_list_labels and gmail_list_inbox list the contents of
+    one account's mailbox.
+    """
+    try:
+        return {"status": "ok", "accounts": gmail_client.list_accounts()}
+    except Exception as e:
+        return _exception_envelope(e)
+
+
+@mcp.tool()
+def gmail_list_labels(account: str | None = None) -> str | dict:
     """
     List all Gmail labels (folders) in the mailbox.
     Returns both system labels (INBOX, SENT, etc.) and user-created labels.
+
+    Args:
+        account: Gmail account email (see gmail_list_accounts); default account when omitted
 
     Sibling tools: use gmail_list_inbox to list messages from a discovered
     label, and gmail_manage_labels/gmail_manage_labels_bulk to change labels.
     """
     try:
-        service = gmail_client.authenticate()
+        service = gmail_client.authenticate(account)
         labels = gmail_client.get_labels(service)
 
         if not labels:
@@ -221,7 +251,8 @@ def gmail_list_labels() -> str | dict:
 def gmail_list_inbox(
     max_results: int = 20,
     label: Optional[str] = None,
-    unread_only: bool = False
+    unread_only: bool = False,
+    account: str | None = None,
 ) -> str | dict:
     """
     List recent messages from inbox or a specific label.
@@ -230,6 +261,7 @@ def gmail_list_inbox(
         max_results: Maximum number of messages to return (default: 20)
         label: Label/folder to list from (default: INBOX). Examples: "INBOX", "SENT", "STARRED", or custom labels
         unread_only: If True, only show unread messages
+        account: Gmail account email (see gmail_list_accounts); default account when omitted
 
     Discovery: use gmail_list_labels to find valid label names before passing
     a custom label.
@@ -238,7 +270,7 @@ def gmail_list_inbox(
     message, or gmail_search_email when label browsing is too broad.
     """
     try:
-        service = gmail_client.authenticate()
+        service = gmail_client.authenticate(account)
 
         # Resolve label to ID
         label_name = label or 'INBOX'
@@ -278,7 +310,11 @@ def gmail_list_inbox(
 
 
 @mcp.tool()
-def gmail_search_emails(query: str, max_results: int = 20) -> str | dict:
+def gmail_search_emails(
+    query: str,
+    max_results: int = 20,
+    account: str | None = None,
+) -> str | dict:
     """
     Search emails using Gmail query syntax.
 
@@ -293,9 +329,10 @@ def gmail_search_emails(query: str, max_results: int = 20) -> str | dict:
             - "in:sent"
             - Combine: "from:boss@company.com is:unread after:2024/01/01"
         max_results: Maximum number of results to return (default: 20)
+        account: Gmail account email (see gmail_list_accounts); default account when omitted
     """
     try:
-        service = gmail_client.authenticate()
+        service = gmail_client.authenticate(account)
 
         messages = gmail_client.list_messages(
             service,
@@ -325,18 +362,19 @@ def gmail_search_emails(query: str, max_results: int = 20) -> str | dict:
 
 
 @mcp.tool()
-def gmail_read_email(message_id: str) -> str | dict:
+def gmail_read_email(message_id: str, account: str | None = None) -> str | dict:
     """
     Read the full content of an email by its message ID.
 
     Args:
         message_id: The ID of the message to read (from list or search results)
+        account: Gmail account email (see gmail_list_accounts); default account when omitted
 
     Discovery: use gmail_list_inbox or gmail_search_email first and pass the
     returned message_id.
     """
     try:
-        service = gmail_client.authenticate()
+        service = gmail_client.authenticate(account)
         msg = gmail_client.get_message(service, message_id)
 
         result = "=" * 60 + "\n"
@@ -363,7 +401,8 @@ def gmail_create_draft(
     subject: str,
     body: str,
     cc: Optional[str] = None,
-    bcc: Optional[str] = None
+    bcc: Optional[str] = None,
+    account: str | None = None,
 ) -> str | dict:
     """
     Compose a new email draft without sending it.
@@ -376,6 +415,7 @@ def gmail_create_draft(
         body: Email body text (plain text)
         cc: CC recipients, comma-separated (optional)
         bcc: BCC recipients, comma-separated (optional)
+        account: Gmail account email to draft from (see gmail_list_accounts); default account when omitted
 
     Use this for: starting a new email conversation safely as a draft.
     NOT for: sending an already-created draft -> see `gmail_send_draft`.
@@ -384,7 +424,7 @@ def gmail_create_draft(
     NOT for: reading existing email content without sending → see `gmail_read_email`.
     """
     try:
-        service = gmail_client.authenticate()
+        service = gmail_client.authenticate(account)
         message = gmail_client.create_message(
             to=to,
             subject=subject,
@@ -393,7 +433,7 @@ def gmail_create_draft(
             bcc=bcc
         )
         draft = gmail_client.create_draft(service, message)
-        confirmation = _draft_send_confirmation(draft["id"])
+        confirmation = _draft_send_confirmation(draft["id"], account)
         return {
             "status": "draft_created",
             "draft_id": draft["id"],
@@ -406,7 +446,11 @@ def gmail_create_draft(
 
 
 @mcp.tool()
-def gmail_send_draft(draft_id: str, confirm_token: str | None = None) -> str | dict:
+def gmail_send_draft(
+    draft_id: str,
+    confirm_token: str | None = None,
+    account: str | None = None,
+) -> str | dict:
     """
     Send an existing Gmail draft by draft ID.
 
@@ -416,6 +460,7 @@ def gmail_send_draft(draft_id: str, confirm_token: str | None = None) -> str | d
     Args:
         draft_id: Gmail draft ID to send
         confirm_token: Confirmation token returned by `gmail_create_draft` or `gmail_create_reply_draft`
+        account: Gmail account email that holds the draft (see gmail_list_accounts); default account when omitted
 
     Use this for: the final irreversible send step after draft review.
     NOT for: composing new message content -> see `gmail_create_draft`.
@@ -423,9 +468,9 @@ def gmail_send_draft(draft_id: str, confirm_token: str | None = None) -> str | d
     """
     try:
         if confirm_token != _draft_confirm_token(draft_id):
-            return _draft_send_confirmation(draft_id)
+            return _draft_send_confirmation(draft_id, account)
 
-        service = gmail_client.authenticate()
+        service = gmail_client.authenticate(account)
         result = gmail_client.send_draft(service, draft_id)
         return f"Draft sent successfully!\nMessage ID: {result['id']}\nThread ID: {result.get('threadId', '')}"
     except Exception as e:
@@ -442,7 +487,8 @@ def gmail_send_draft(draft_id: str, confirm_token: str | None = None) -> str | d
 def gmail_create_reply_draft(
     message_id: str,
     body: str,
-    reply_all: bool = False
+    reply_all: bool = False,
+    account: str | None = None,
 ) -> str | dict:
     """
     Create a draft reply in an existing email thread without sending it.
@@ -453,6 +499,7 @@ def gmail_create_reply_draft(
         message_id: The ID of the message to reply to
         body: Reply body text (plain text)
         reply_all: If True, reply to all recipients (default: False, reply only to sender)
+        account: Gmail account email (see gmail_list_accounts); default account when omitted
 
     Use this for: safely composing a reply draft within an existing Gmail thread.
     NOT for: sending an already-created draft -> see `gmail_send_draft`.
@@ -461,7 +508,7 @@ def gmail_create_reply_draft(
     NOT for: reading message content without replying → see `gmail_read_email`.
     """
     try:
-        service = gmail_client.authenticate()
+        service = gmail_client.authenticate(account)
 
         # Get the original message
         original = gmail_client.get_message(service, message_id)
@@ -500,7 +547,7 @@ def gmail_create_reply_draft(
         )
 
         draft = gmail_client.create_draft(service, message)
-        confirmation = _draft_send_confirmation(draft["id"])
+        confirmation = _draft_send_confirmation(draft["id"], account)
 
         return {
             "status": "draft_created",
@@ -518,7 +565,8 @@ def gmail_create_reply_draft(
 def gmail_manage_labels(
     message_id: str,
     add_labels: Optional[str] = None,
-    remove_labels: Optional[str] = None
+    remove_labels: Optional[str] = None,
+    account: str | None = None,
 ) -> str | dict:
     """
     Add or remove labels from an email.
@@ -527,6 +575,7 @@ def gmail_manage_labels(
         message_id: The ID of the message to modify
         add_labels: Comma-separated labels to add (e.g., "STARRED,IMPORTANT" or "Work,Urgent")
         remove_labels: Comma-separated labels to remove (e.g., "INBOX,UNREAD")
+        account: Gmail account email (see gmail_list_accounts); default account when omitted
 
     Common labels:
         - STARRED: Star the message
@@ -542,7 +591,7 @@ def gmail_manage_labels(
     Sibling tools: use gmail_manage_labels_bulk for multiple messages.
     """
     try:
-        service = gmail_client.authenticate()
+        service = gmail_client.authenticate(account)
 
         # Parse and resolve label names to IDs
         add_ids = []
@@ -593,6 +642,7 @@ def gmail_manage_labels(
                 "message_id": message_id,
                 "undo_add_label_ids": remove_ids,
                 "undo_remove_label_ids": add_ids,
+                "account": account,
             }
         )
         return {
@@ -608,12 +658,19 @@ def gmail_manage_labels(
 
 
 @mcp.tool()
-def gmail_manage_labels_bulk(items: list[dict[str, Any]]) -> dict:
+def gmail_manage_labels_bulk(
+    items: list[dict[str, Any]],
+    account: str | None = None,
+) -> dict:
     """
     Add or remove labels on multiple emails with per-message results.
 
     Each item accepts message_id, add_labels, and remove_labels using the same label syntax as
     gmail_manage_labels. Successful items include their own restore_token for gmail_restore_email.
+
+    Args:
+        items: Per-message label changes
+        account: Gmail account email (see gmail_list_accounts); default account when omitted
     """
     results: list[dict[str, Any]] = []
     for raw_item in items or []:
@@ -623,6 +680,7 @@ def gmail_manage_labels_bulk(items: list[dict[str, Any]]) -> dict:
                 message_id=str(item.get("message_id") or ""),
                 add_labels=item.get("add_labels"),
                 remove_labels=item.get("remove_labels"),
+                account=account,
             )
         except Exception as exc:
             results.append(
@@ -645,13 +703,18 @@ def gmail_manage_labels_bulk(items: list[dict[str, Any]]) -> dict:
 
 
 @mcp.tool()
-def gmail_delete_email(message_id: str, permanent: bool = False) -> str | dict:
+def gmail_delete_email(
+    message_id: str,
+    permanent: bool = False,
+    account: str | None = None,
+) -> str | dict:
     """
     Delete an email (move to trash or permanently delete).
 
     Args:
         message_id: The ID of the message to delete
         permanent: If True, permanently delete (cannot be undone). If False, move to trash (default)
+        account: Gmail account email (see gmail_list_accounts); default account when omitted
 
     Discovery: use gmail_list_inbox, gmail_search_email, or gmail_read_email
     first to verify the message_id before deleting.
@@ -659,7 +722,7 @@ def gmail_delete_email(message_id: str, permanent: bool = False) -> str | dict:
     Sibling tool: gmail_delete_filter deletes a filter definition, not a message.
     """
     try:
-        service = gmail_client.authenticate()
+        service = gmail_client.authenticate(account)
 
         if permanent:
             gmail_client.delete_message(service, message_id)
@@ -676,6 +739,7 @@ def gmail_delete_email(message_id: str, permanent: bool = False) -> str | dict:
                 {
                     "operation": "gmail_trash",
                     "message_id": message_id,
+                    "account": account,
                 }
             )
             return {
@@ -700,7 +764,7 @@ def gmail_restore_email(restore_token: str) -> dict:
     """
     try:
         payload = _parse_restore_token(restore_token)
-        service = gmail_client.authenticate()
+        service = gmail_client.authenticate(payload.get("account"))
         operation = payload.get("operation")
         message_id = str(payload.get("message_id") or "")
         if not message_id:
@@ -741,6 +805,7 @@ def gmail_create_label(
     name: str,
     message_list_visibility: str = "show",
     label_list_visibility: str = "labelShow",
+    account: str | None = None,
 ) -> dict:
     """
     Idempotently create a Gmail label, including nested names such as Parent/Child.
@@ -748,6 +813,9 @@ def gmail_create_label(
     Visibility is applied only when a new label is created. Allowed
     message_list_visibility values are show and hide; allowed
     label_list_visibility values are labelShow, labelShowIfUnread, and labelHide.
+
+    Args:
+        account: Gmail account email (see gmail_list_accounts); default account when omitted
 
     Discovery: use gmail_list_labels to inspect names before supplying required name.
 
@@ -790,7 +858,7 @@ def gmail_create_label(
         ).to_envelope()
 
     try:
-        service = gmail_client.authenticate()
+        service = gmail_client.authenticate(account)
         result = gmail_client.resolve_or_create_label(
             service,
             stripped_name,
@@ -835,6 +903,7 @@ def gmail_create_filter(
     never_spam: bool = False,
     mark_important: bool = False,
     star: bool = False,
+    account: str | None = None,
 ) -> dict:
     """
     Create an idempotent Gmail filter from criteria and label actions.
@@ -842,13 +911,16 @@ def gmail_create_filter(
     Label names in add_labels and remove_labels are comma-separated. Missing
     add labels are created after validation; remove labels must already exist.
 
+    Args:
+        account: Gmail account email (see gmail_list_accounts); default account when omitted
+
     Sibling tools: use gmail_create_label to configure label visibility first,
     gmail_list_filters to inspect definitions, and gmail_delete_filter to remove one.
     """
     try:
-        service = gmail_client.authenticate()
-        if not _settings_scope_ok():
-            return _reauth_required_envelope()
+        service = gmail_client.authenticate(account)
+        if not _settings_scope_ok(account):
+            return _reauth_required_envelope(account)
 
         criteria: dict[str, Any] = {}
         for key, value in (
@@ -994,22 +1066,25 @@ def gmail_create_filter(
             "message": f"Filter {made['id']} created.",
         }
     except Exception as e:
-        return _filter_exception_envelope(e)
+        return _filter_exception_envelope(e, account)
 
 
 @mcp.tool()
-def gmail_list_filters() -> dict:
+def gmail_list_filters(account: str | None = None) -> dict:
     """
     List Gmail filters and annotate their action label IDs with label names.
+
+    Args:
+        account: Gmail account email (see gmail_list_accounts); default account when omitted
 
     Sibling tools: use gmail_create_filter to add a definition and
     gmail_delete_filter to preview or delete a discovered filter. Use
     gmail_list_labels for label names and gmail_list_inbox for matching messages.
     """
     try:
-        service = gmail_client.authenticate()
-        if not _settings_scope_ok():
-            return _reauth_required_envelope()
+        service = gmail_client.authenticate(account)
+        if not _settings_scope_ok(account):
+            return _reauth_required_envelope(account)
 
         raw_filters = gmail_client.list_filters(service)
         labels = gmail_client.get_labels(service)
@@ -1036,13 +1111,20 @@ def gmail_list_filters() -> dict:
             )
         return {"status": "ok", "count": len(filters), "filters": filters}
     except Exception as e:
-        return _filter_exception_envelope(e)
+        return _filter_exception_envelope(e, account)
 
 
 @mcp.tool()
-def gmail_delete_filter(filter_id: str, dry_run: bool = False) -> dict:
+def gmail_delete_filter(
+    filter_id: str,
+    dry_run: bool = False,
+    account: str | None = None,
+) -> dict:
     """
     Preview or delete a Gmail filter while preserving its raw restore recipe.
+
+    Args:
+        account: Gmail account email (see gmail_list_accounts); default account when omitted
 
     Discovery: use gmail_list_filters to find and verify the required filter_id.
 
@@ -1051,9 +1133,9 @@ def gmail_delete_filter(filter_id: str, dry_run: bool = False) -> dict:
     tool gmail_delete_email deletes messages, not filter definitions.
     """
     try:
-        service = gmail_client.authenticate()
-        if not _settings_scope_ok():
-            return _reauth_required_envelope()
+        service = gmail_client.authenticate(account)
+        if not _settings_scope_ok(account):
+            return _reauth_required_envelope(account)
 
         try:
             existing = gmail_client.get_filter(service, filter_id)
@@ -1112,7 +1194,7 @@ def gmail_delete_filter(filter_id: str, dry_run: bool = False) -> dict:
             ),
         }
     except Exception as e:
-        return _filter_exception_envelope(e)
+        return _filter_exception_envelope(e, account)
 
 
 # Main entry point

@@ -48,32 +48,92 @@ TOKEN_FILE = Path(
 ).expanduser()
 
 
-def authenticate():
-    """Authenticate with Gmail API and return service object."""
+# Additional accounts: <ACCOUNTS_DIR>/<email>/token.pickle, plus an optional
+# credentials.json when that account uses its own OAuth client.
+ACCOUNTS_DIR = Path(
+    os.environ.get('GMAIL_ACCOUNTS_DIR', CONFIG_DIR / 'accounts')
+).expanduser()
+
+_default_email: Optional[str] = None
+
+
+def _extra_accounts() -> list[str]:
+    """Emails of the additional accounts configured under ACCOUNTS_DIR."""
+    if not ACCOUNTS_DIR.is_dir():
+        return []
+    return sorted(p.name for p in ACCOUNTS_DIR.iterdir() if p.is_dir())
+
+
+def _default_account_email() -> str:
+    global _default_email
+    if _default_email is None:
+        profile = authenticate().users().getProfile(userId='me').execute()
+        _default_email = profile['emailAddress']
+    return _default_email
+
+
+def list_accounts() -> list[dict]:
+    """List configured accounts; the default one is used when none is named."""
+    accounts = [{'account': _default_account_email(), 'default': True}]
+    accounts += [{'account': name, 'default': False} for name in _extra_accounts()]
+    return accounts
+
+
+def _resolve_account(account: Optional[str]) -> Optional[str]:
+    """Map an account email to its ACCOUNTS_DIR entry; None is the default account."""
+    if not account:
+        return None
+    wanted = account.strip().lower()
+    for name in _extra_accounts():
+        if name.lower() == wanted:
+            return name
+    if wanted == _default_account_email().lower():
+        return None
+    known = ', '.join(entry['account'] for entry in list_accounts())
+    raise ValueError(
+        f"Unknown Gmail account '{account}'. Configured accounts: {known}"
+    )
+
+
+def account_files(account: Optional[str] = None) -> tuple[Path, Path]:
+    """Return (credentials_file, token_file) for an account email."""
+    name = _resolve_account(account)
+    if name is None:
+        return CREDENTIALS_FILE, TOKEN_FILE
+    account_dir = ACCOUNTS_DIR / name
+    credentials_file = account_dir / 'credentials.json'
+    if not credentials_file.exists():
+        credentials_file = CREDENTIALS_FILE
+    return credentials_file, account_dir / 'token.pickle'
+
+
+def authenticate(account: Optional[str] = None):
+    """Return a Gmail service for an account email (default account when omitted)."""
+    credentials_file, token_file = account_files(account)
     creds = None
 
-    if TOKEN_FILE.exists():
-        with open(TOKEN_FILE, 'rb') as token:
+    if token_file.exists():
+        with open(token_file, 'rb') as token:
             creds = pickle.load(token)
 
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
         else:
-            if not CREDENTIALS_FILE.exists():
+            if not credentials_file.exists():
                 raise FileNotFoundError(
-                    f"Credentials file not found at {CREDENTIALS_FILE}. "
+                    f"Credentials file not found at {credentials_file}. "
                     "Please download OAuth credentials from Google Cloud Console "
-                    f"and save them at {CONFIG_DIR / 'gmail_credentials.json'}."
+                    "and save them there."
                 )
             flow = InstalledAppFlow.from_client_secrets_file(
-                str(CREDENTIALS_FILE), SCOPES)
+                str(credentials_file), SCOPES)
             creds = flow.run_local_server(port=0)
 
-        TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with open(TOKEN_FILE, 'wb') as token:
+        token_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(token_file, 'wb') as token:
             pickle.dump(creds, token)
-        TOKEN_FILE.chmod(0o600)
+        token_file.chmod(0o600)
 
     return build('gmail', 'v1', credentials=creds)
 
@@ -165,15 +225,16 @@ def resolve_or_create_label(
     return {'id': made['id'], 'name': made['name'], 'created': True}
 
 
-def token_scopes() -> list[str]:
-    """Return scopes on the effective cached token, or [] when unavailable.
+def token_scopes(account: Optional[str] = None) -> list[str]:
+    """Return scopes on an account's cached token, or [] when unavailable.
 
     Call this after authenticate so it reflects the current token pickle.
     """
-    if not TOKEN_FILE.exists():
+    token_file = account_files(account)[1]
+    if not token_file.exists():
         return []
     try:
-        with open(TOKEN_FILE, 'rb') as token:
+        with open(token_file, 'rb') as token:
             creds = pickle.load(token)
     except Exception:
         return []
