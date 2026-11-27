@@ -4,29 +4,25 @@ Handles authentication and API operations.
 """
 
 import base64
-import os
-import pickle
 import re
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from pathlib import Path
 from typing import Optional
 
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
-from google_auth_oauthlib.flow import InstalledAppFlow
-from google.auth.transport.requests import Request
 
-# Gmail API scopes
+from . import google_accounts
+
+# Every tool needs these; filter tools also need SETTINGS_SCOPE, checked per call.
 SCOPES = [
     'https://www.googleapis.com/auth/gmail.readonly',   # Read emails/labels
     'https://www.googleapis.com/auth/gmail.send',       # Send emails
     'https://www.googleapis.com/auth/gmail.modify',     # Modify labels, trash
     'https://www.googleapis.com/auth/gmail.labels',     # Manage labels
-    'https://www.googleapis.com/auth/gmail.settings.basic',  # Manage filters
 ]
 
-SETTINGS_SCOPE = 'https://www.googleapis.com/auth/gmail.settings.basic'
+SETTINGS_SCOPE = 'https://www.googleapis.com/auth/gmail.settings.basic'  # Manage filters
 _SYSTEM_LABELS = [
     'INBOX', 'SENT', 'DRAFT', 'TRASH', 'SPAM', 'STARRED',
     'IMPORTANT', 'UNREAD', 'CATEGORY_PERSONAL',
@@ -36,105 +32,15 @@ _SYSTEM_LABELS = [
 _LABEL_VISIBILITY = {'labelShow', 'labelShowIfUnread', 'labelHide'}
 _MESSAGE_VISIBILITY = {'show', 'hide'}
 
-# OAuth material belongs in user configuration, never in a source checkout.
-CONFIG_DIR = Path(
-    os.environ.get('GMAIL_CONFIG_DIR', Path.home() / '.config' / 'gmail-mcp')
-).expanduser()
-CREDENTIALS_FILE = Path(
-    os.environ.get('GMAIL_CREDENTIALS_FILE', CONFIG_DIR / 'gmail_credentials.json')
-).expanduser()
-TOKEN_FILE = Path(
-    os.environ.get('GMAIL_TOKEN_FILE', CONFIG_DIR / 'gmail_token.pickle')
-).expanduser()
-
-
-# Additional accounts: <ACCOUNTS_DIR>/<email>/token.pickle, plus an optional
-# credentials.json when that account uses its own OAuth client.
-ACCOUNTS_DIR = Path(
-    os.environ.get('GMAIL_ACCOUNTS_DIR', CONFIG_DIR / 'accounts')
-).expanduser()
-
-_default_email: Optional[str] = None
-
-
-def _extra_accounts() -> list[str]:
-    """Emails of the additional accounts configured under ACCOUNTS_DIR."""
-    if not ACCOUNTS_DIR.is_dir():
-        return []
-    return sorted(p.name for p in ACCOUNTS_DIR.iterdir() if p.is_dir())
-
-
-def _default_account_email() -> str:
-    global _default_email
-    if _default_email is None:
-        profile = authenticate().users().getProfile(userId='me').execute()
-        _default_email = profile['emailAddress']
-    return _default_email
-
 
 def list_accounts() -> list[dict]:
     """List configured accounts; the default one is used when none is named."""
-    accounts = [{'account': _default_account_email(), 'default': True}]
-    accounts += [{'account': name, 'default': False} for name in _extra_accounts()]
-    return accounts
-
-
-def _resolve_account(account: Optional[str]) -> Optional[str]:
-    """Map an account email to its ACCOUNTS_DIR entry; None is the default account."""
-    if not account:
-        return None
-    wanted = account.strip().lower()
-    for name in _extra_accounts():
-        if name.lower() == wanted:
-            return name
-    if wanted == _default_account_email().lower():
-        return None
-    known = ', '.join(entry['account'] for entry in list_accounts())
-    raise ValueError(
-        f"Unknown Gmail account '{account}'. Configured accounts: {known}"
-    )
-
-
-def account_files(account: Optional[str] = None) -> tuple[Path, Path]:
-    """Return (credentials_file, token_file) for an account email."""
-    name = _resolve_account(account)
-    if name is None:
-        return CREDENTIALS_FILE, TOKEN_FILE
-    account_dir = ACCOUNTS_DIR / name
-    credentials_file = account_dir / 'credentials.json'
-    if not credentials_file.exists():
-        credentials_file = CREDENTIALS_FILE
-    return credentials_file, account_dir / 'token.pickle'
+    return google_accounts.list_accounts()
 
 
 def authenticate(account: Optional[str] = None):
     """Return a Gmail service for an account email (default account when omitted)."""
-    credentials_file, token_file = account_files(account)
-    creds = None
-
-    if token_file.exists():
-        with open(token_file, 'rb') as token:
-            creds = pickle.load(token)
-
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        else:
-            if not credentials_file.exists():
-                raise FileNotFoundError(
-                    f"Credentials file not found at {credentials_file}. "
-                    "Please download OAuth credentials from Google Cloud Console "
-                    "and save them there."
-                )
-            flow = InstalledAppFlow.from_client_secrets_file(
-                str(credentials_file), SCOPES)
-            creds = flow.run_local_server(port=0)
-
-        token_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with open(token_file, 'wb') as token:
-            pickle.dump(creds, token)
-        token_file.chmod(0o600)
-
+    creds = google_accounts.credentials(account, SCOPES)
     return build('gmail', 'v1', credentials=creds)
 
 
@@ -226,19 +132,8 @@ def resolve_or_create_label(
 
 
 def token_scopes(account: Optional[str] = None) -> list[str]:
-    """Return scopes on an account's cached token, or [] when unavailable.
-
-    Call this after authenticate so it reflects the current token pickle.
-    """
-    token_file = account_files(account)[1]
-    if not token_file.exists():
-        return []
-    try:
-        with open(token_file, 'rb') as token:
-            creds = pickle.load(token)
-    except Exception:
-        return []
-    return list(getattr(creds, 'scopes', None) or [])
+    """Return the scopes granted to an account's token."""
+    return google_accounts.token_scopes(account)
 
 
 def create_filter(service, criteria: dict, action: dict) -> dict:

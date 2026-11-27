@@ -67,13 +67,12 @@ _SETTINGS_SCOPE = gmail_client.SETTINGS_SCOPE
 
 
 def _reauth_required_envelope(account: str | None = None) -> dict[str, Any]:
-    token_file = gmail_client.account_files(account)[1]
+    login = f"{gmail_client.google_accounts.LOGIN_COMMAND} {account or ''}".strip()
     return ToolError(
         error_class="ReauthRequired",
         message=(
             f"Filter management requires the {_SETTINGS_SCOPE} OAuth scope, which the current "
-            f"token lacks. Re-authenticate: back up and remove {token_file}, then "
-            "re-run the OAuth flow for that account to mint a token with all scopes."
+            f"token lacks. Re-authorize the account from the gmail-mcp checkout: {login}"
         ),
         suggested_tool_calls=[],
     ).to_envelope()

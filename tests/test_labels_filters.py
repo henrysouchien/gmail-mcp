@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import pickle
-from types import SimpleNamespace
-
 from googleapiclient.errors import HttpError
 
 from src import gmail_client, server
@@ -443,7 +440,7 @@ def test_gmail_create_filter_scope_missing_precedes_mutation(monkeypatch) -> Non
     )
 
     assert result["error_class"] == "ReauthRequired"
-    assert str(gmail_client.TOKEN_FILE) in result["message"]
+    assert "google_accounts login" in result["message"]
     assert mutations == []
 
 
@@ -605,19 +602,6 @@ def test_filter_exception_envelope_only_reclassifies_scope_errors() -> None:
     assert reauth["error_class"] == "ReauthRequired"
     assert quota["error_class"] == "_FakeHttpError"
     assert "rateLimitExceeded" in quota["message"]
-
-
-def test_token_scopes_uses_effective_token_file_and_scope_is_requested(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    token_file = tmp_path / "effective-token.pickle"
-    with token_file.open("wb") as handle:
-        pickle.dump(SimpleNamespace(scopes=["scope-a", gmail_client.SETTINGS_SCOPE]), handle)
-    monkeypatch.setattr(gmail_client, "TOKEN_FILE", token_file)
-
-    assert gmail_client.token_scopes() == ["scope-a", gmail_client.SETTINGS_SCOPE]
-    assert gmail_client.SETTINGS_SCOPE in gmail_client.SCOPES
 
 
 def test_low_level_filter_helper_contracts() -> None:

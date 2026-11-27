@@ -37,30 +37,22 @@ venv/bin/python -m pip install -e .
 ```
 
 ### Authentication
-1. Save OAuth credentials outside the repository at
-   `~/.config/gmail-mcp/gmail_credentials.json` and restrict the file to your user:
-```bash
-mkdir -p ~/.config/gmail-mcp
-chmod 700 ~/.config/gmail-mcp
-chmod 600 ~/.config/gmail-mcp/gmail_credentials.json
-```
-2. Run initial authentication once:
-```bash
-venv/bin/python -c "from src import gmail_client; gmail_client.authenticate()"
-```
-3. Complete browser consent. The token cache is written to
-   `~/.config/gmail-mcp/gmail_token.pickle` with mode `0600`.
+Google sign-ins live outside the repository in `~/.config/google-accounts`
+(`GOOGLE_ACCOUNTS_DIR` relocates it), one token per account, shared with the
+other Google MCP servers on this machine:
 
-Set `GMAIL_CONFIG_DIR` to relocate both defaults, or use
-`GMAIL_CREDENTIALS_FILE` and `GMAIL_TOKEN_FILE` for per-process overrides.
+- `credentials.json`: OAuth desktop client JSON from Google Cloud Console.
+- `default`: email of the account used when a tool names none
+  (`GOOGLE_DEFAULT_ACCOUNT` overrides it for one process).
+- `<email>.json`: that account's token, written by the login command.
 
-Additional Gmail accounts: create `~/.config/gmail-mcp/accounts/<email>/`,
-optionally add that account's own OAuth client as `credentials.json` inside it
-(otherwise `gmail_credentials.json` is used), then bootstrap it:
+Sign in each account once; the first one becomes the default:
 ```bash
-venv/bin/python -c "from src import gmail_client; gmail_client.authenticate('you@example.com')"
+venv/bin/python -m src.google_accounts login you@example.com
+venv/bin/python -m src.google_accounts list
 ```
-`GMAIL_ACCOUNTS_DIR` relocates the accounts directory.
+The server never opens a browser itself: a missing account or scope is
+reported with the login command to run.
 
 ### Claude Code Configuration
 Add to `~/.claude.json`:

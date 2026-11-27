@@ -1,26 +1,6 @@
 from __future__ import annotations
 
-import pytest
-
-from src import gmail_client, server
-
-
-def test_account_email_resolves_to_its_directory_or_the_default(monkeypatch, tmp_path) -> None:
-    (tmp_path / "Second@Example.com").mkdir()
-    monkeypatch.setattr(gmail_client, "ACCOUNTS_DIR", tmp_path)
-    monkeypatch.setattr(gmail_client, "_default_email", "main@example.com")
-
-    assert gmail_client.account_files(None) == (
-        gmail_client.CREDENTIALS_FILE,
-        gmail_client.TOKEN_FILE,
-    )
-    assert gmail_client.account_files("MAIN@example.com")[1] == gmail_client.TOKEN_FILE
-    assert (
-        gmail_client.account_files("second@example.com")[1]
-        == tmp_path / "Second@Example.com" / "token.pickle"
-    )
-    with pytest.raises(ValueError, match="main@example.com, Second@Example.com"):
-        gmail_client.account_files("../gmail_token")
+from src import server
 
 
 def test_draft_made_on_an_account_is_sent_from_that_account(monkeypatch) -> None:
