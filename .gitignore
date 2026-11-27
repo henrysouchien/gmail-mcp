@@ -1,5 +1,3 @@
-gmail_credentials.json
-gmail_token.pickle
 venv/
 __pycache__/
 error_logs/
@@ -7,4 +5,3 @@ error_logs/
 .DS_Store
 .excel_mcp_server.pid
 dist/
-*.pickle
