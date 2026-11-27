@@ -528,6 +528,7 @@ def test_gmail_list_filters_annotation_and_missing_scope(monkeypatch) -> None:
                 },
             }
         ],
+        "account": "main@example.com",
     }
 
     monkeypatch.setattr(server.gmail_client, "token_scopes", lambda account=None: [])
@@ -578,7 +579,7 @@ def test_gmail_delete_filter_dry_run_real_404_and_scope_missing(monkeypatch) -> 
     missing = server.gmail_delete_filter("missing")
     assert missing["error_class"] == "FilterNotFound"
     assert missing["suggested_tool_calls"] == [
-        {"name": "gmail_list_filters", "args": {}}
+        {"name": "gmail_list_filters", "args": {"account": "main@example.com"}}
     ]
 
     monkeypatch.setattr(server.gmail_client, "token_scopes", lambda account=None: [])

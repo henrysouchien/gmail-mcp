@@ -23,6 +23,9 @@ SCOPES = [
 ]
 
 SETTINGS_SCOPE = 'https://www.googleapis.com/auth/gmail.settings.basic'  # Manage filters
+CONTACTS_SCOPE = 'https://www.googleapis.com/auth/contacts.readonly'  # gmail_search_contacts
+FULL_MAIL_SCOPE = 'https://mail.google.com/'  # Permanent delete; not requested by the login command
+_PERSON_FIELDS = 'names,emailAddresses,phoneNumbers,organizations'
 _SYSTEM_LABELS = [
     'INBOX', 'SENT', 'DRAFT', 'TRASH', 'SPAM', 'STARRED',
     'IMPORTANT', 'UNREAD', 'CATEGORY_PERSONAL',
@@ -170,9 +173,14 @@ def list_messages(
     service,
     max_results: int = 20,
     label_ids: Optional[list[str]] = None,
-    query: Optional[str] = None
+    query: Optional[str] = None,
+    page_info: Optional[dict] = None,
 ) -> list[dict]:
-    """List messages with optional filters."""
+    """List messages with optional filters, newest first.
+
+    When `page_info` is a dict, its "more" key is set to whether further
+    messages match beyond this page.
+    """
     kwargs = {
         'userId': 'me',
         'maxResults': max_results,
@@ -184,6 +192,8 @@ def list_messages(
 
     results = service.users().messages().list(**kwargs).execute()
     messages = results.get('messages', [])
+    if page_info is not None:
+        page_info['more'] = bool(results.get('nextPageToken'))
 
     # Fetch basic metadata for each message
     detailed_messages = []
@@ -210,6 +220,26 @@ def list_messages(
     return detailed_messages
 
 
+def count_messages(service, query: str, max_results: int) -> int:
+    """Count messages matching a query, up to max_results, without fetching them."""
+    results = service.users().messages().list(
+        userId='me',
+        q=query,
+        maxResults=max_results,
+        fields='messages/id',
+    ).execute()
+    return len(results.get('messages', []))
+
+
+def find_message(service, message_id: str) -> dict:
+    """Fetch only a message's IDs and labels; raises HttpError 404 when absent."""
+    return service.users().messages().get(
+        userId='me',
+        id=message_id,
+        format='minimal',
+    ).execute()
+
+
 def get_message(service, message_id: str) -> dict:
     """Get full message content including body."""
     msg = service.users().messages().get(
@@ -220,7 +250,7 @@ def get_message(service, message_id: str) -> dict:
 
     headers = {h['name']: h['value'] for h in msg.get('payload', {}).get('headers', [])}
 
-    body = extract_body(msg.get('payload', {}))
+    body = tidy_body(extract_body(msg.get('payload', {})))
 
     return {
         'id': msg['id'],
@@ -234,6 +264,7 @@ def get_message(service, message_id: str) -> dict:
         'message_id': headers.get('Message-ID', ''),
         'references': headers.get('References', ''),
         'in_reply_to': headers.get('In-Reply-To', ''),
+        'reply_to': headers.get('Reply-To', ''),
         'labelIds': msg.get('labelIds', []),
         'body': body,
     }
@@ -285,6 +316,20 @@ def extract_body(payload: dict) -> str:
             return strip_html(html_text)
 
     return ""
+
+
+# Zero-width and filler characters that marketing mail pads previews with.
+INVISIBLE_CHARS = re.compile(
+    '[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f'
+    '\u202a-\u202e\u2060-\u2064\u3164\ufeff\uffa0]'
+)
+
+
+def tidy_body(text: str) -> str:
+    """Drop invisible filler, trailing spaces and runs of blank lines from a body."""
+    text = INVISIBLE_CHARS.sub('', text.replace('\r\n', '\n').replace('\r', '\n'))
+    text = '\n'.join(line.rstrip() for line in text.split('\n'))
+    return re.sub(r'\n{3,}', '\n\n', text).strip()
 
 
 def strip_html(html: str) -> str:
@@ -378,6 +423,33 @@ def send_draft(service, draft_id: str) -> dict:
     ).execute()
 
 
+def get_draft(service, draft_id: str) -> dict:
+    """Fetch only a draft's IDs; raises HttpError 404 when absent."""
+    return service.users().drafts().get(
+        userId='me',
+        id=draft_id,
+        format='minimal',
+    ).execute()
+
+
+def get_draft_preview(service, draft_id: str, body_chars: int = 500) -> dict:
+    """What sending a draft would send: recipients, subject and the start of the body."""
+    draft = service.users().drafts().get(userId='me', id=draft_id, format='full').execute()
+    message = draft.get('message', {})
+    payload = message.get('payload', {})
+    headers = {h['name'].lower(): h['value'] for h in payload.get('headers', [])}
+    body = tidy_body(extract_body(payload))
+    if len(body) > body_chars:
+        body = body[:body_chars].rstrip() + '...'
+    return {
+        'to': headers.get('to', ''),
+        'cc': headers.get('cc', ''),
+        'bcc': headers.get('bcc', ''),
+        'subject': headers.get('subject', ''),
+        'body_preview': body,
+    }
+
+
 def modify_labels(
     service,
     message_id: str,
@@ -440,6 +512,42 @@ def get_thread_messages(service, thread_id: str) -> list[dict]:
         })
 
     return messages
+
+
+def _contact_summary(person: dict) -> dict:
+    names = person.get('names', [])
+    organizations = person.get('organizations', [])
+    return {
+        'name': names[0].get('displayName', '') if names else '',
+        'emails': [item['value'] for item in person.get('emailAddresses', [])],
+        'phones': [item['value'] for item in person.get('phoneNumbers', [])],
+        'organization': organizations[0].get('name', '') if organizations else '',
+    }
+
+
+def search_contacts(
+    account: Optional[str] = None,
+    query: Optional[str] = None,
+    max_results: int = 20,
+) -> list[dict]:
+    """Search an account's contacts, or list the most recently changed ones without a query."""
+    creds = google_accounts.credentials(account, [CONTACTS_SCOPE])
+    people = build('people', 'v1', credentials=creds, cache_discovery=False).people()
+    if query:
+        # Google asks for an empty search first so its contact index is warm.
+        people.searchContacts(query='', readMask=_PERSON_FIELDS).execute()
+        results = people.searchContacts(
+            query=query, readMask=_PERSON_FIELDS, pageSize=min(max_results, 30)
+        ).execute().get('results', [])
+        found = [result['person'] for result in results]
+    else:
+        found = people.connections().list(
+            resourceName='people/me',
+            personFields=_PERSON_FIELDS,
+            pageSize=max_results,
+            sortOrder='LAST_MODIFIED_DESCENDING',
+        ).execute().get('connections', [])
+    return [_contact_summary(person) for person in found]
 
 
 # Quick test when run directly

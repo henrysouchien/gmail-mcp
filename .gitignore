@@ -5,3 +5,6 @@ error_logs/
 .DS_Store
 .excel_mcp_server.pid
 dist/
+
+# Local agent-ergonomics audit workspace (holds live probe output; keep out of the public repo)
+agent_ergonomics_audit/

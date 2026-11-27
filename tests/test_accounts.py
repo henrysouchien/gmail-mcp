@@ -21,7 +21,7 @@ def test_draft_made_on_an_account_is_sent_from_that_account(monkeypatch) -> None
     )
     sent = server.gmail_send_draft(**draft["next_actions"][0]["arguments"])
 
-    assert sent.startswith("Draft sent successfully!")
+    assert sent.startswith("Account: second@example.com\nDraft sent successfully!")
     assert accounts == ["second@example.com", "second@example.com"]
 
 

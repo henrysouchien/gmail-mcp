@@ -11,9 +11,10 @@ Servers only read tokens. `python -m src.google_accounts login [email]` is the
 single place a token is created or widened, always with LOGIN_SCOPES, so one
 server can never narrow the scopes another relies on.
 
-This file is kept identical in drive-mcp, gmail-mcp and gworkspace-mcp.
+This file is kept identical in drive-mcp, gmail-mcp and gcal-mcp.
 """
 
+import difflib
 import json
 import os
 import sys
@@ -62,6 +63,30 @@ def default_account() -> str:
     raise RuntimeError(f"No default Google account. Run: {LOGIN_COMMAND} <email>")
 
 
+class UnknownAccount(ValueError):
+    """An account that is not a signed-in email.
+
+    `suggestions` holds the emails to retry with: the closest one for a typo,
+    otherwise every signed-in account.
+    """
+
+    def __init__(self, wanted: str, known: list[str], *, is_default: bool = False) -> None:
+        self.wanted = wanted
+        close = difflib.get_close_matches(wanted.lower(), known, n=1, cutoff=0.8)
+        self.suggestions = close or list(known)
+        if is_default:
+            lead = f"The default Google account '{wanted}' is not signed in."
+        else:
+            lead = f"Unknown Google account '{wanted}'."
+        if close:
+            lead += f" Did you mean {close[0]}?"
+        super().__init__(
+            f"{lead} Signed-in accounts: {', '.join(known) or 'none'}. Pass one of these "
+            "emails as `account`; names such as personal, work or all are not accepted. "
+            f"To sign in another account the user runs: {LOGIN_COMMAND} <email>"
+        )
+
+
 def resolve(account: str | None) -> str:
     """Return the configured email for a requested account (default when omitted)."""
     wanted = (account or default_account()).strip()
@@ -69,16 +94,34 @@ def resolve(account: str | None) -> str:
     for email in known:
         if email.lower() == wanted.lower():
             return email
-    raise ValueError(
-        f"Unknown Google account '{wanted}'. Configured accounts: "
-        f"{', '.join(known) or 'none'}. Add one with: {LOGIN_COMMAND} <email>"
-    )
+    raise UnknownAccount(wanted, known, is_default=not account)
+
+
+def account_argument() -> str:
+    """Schema description of the `account` argument every tool takes."""
+    return f"Google account email; omit for the default. {describe_accounts()}"
 
 
 def list_accounts() -> list[dict]:
     """Configured accounts, marking the one used when a tool names none."""
     default = resolve(None)
     return [{"account": email, "default": email == default} for email in accounts()]
+
+
+def other_accounts(account: str | None = None) -> list[str]:
+    """Configured accounts other than the requested one (default when omitted)."""
+    chosen = resolve(account)
+    return [email for email in accounts() if email != chosen]
+
+
+def describe_accounts() -> str:
+    """One sentence naming the signed-in accounts, for a server's instructions."""
+    try:
+        default = resolve(None)
+    except (RuntimeError, ValueError):
+        return f"No Google account is signed in; run: {LOGIN_COMMAND} <email>."
+    names = [f"{email} (default)" if email == default else email for email in accounts()]
+    return "Signed-in Google accounts: " + ", ".join(names) + "."
 
 
 def token_scopes(account: str | None = None) -> list[str]:

@@ -74,18 +74,35 @@ def test_gmail_create_reply_draft_composes_without_sending(monkeypatch) -> None:
     assert [name for name, _ in calls] == ["create_message", "create_draft"]
 
 
-def test_gmail_send_draft_requires_confirm_token_before_sending(monkeypatch) -> None:
-    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: (_ for _ in ()).throw(AssertionError("no send")))
+def test_gmail_send_draft_without_token_previews_the_draft_and_sends_nothing(monkeypatch) -> None:
+    sent: list[str] = []
+    preview = {
+        "to": "a@example.com",
+        "cc": "",
+        "bcc": "",
+        "subject": "Hi",
+        "body_preview": "Body",
+    }
+    monkeypatch.setattr(server.gmail_client, "authenticate", lambda account=None: object())
+    monkeypatch.setattr(server.gmail_client, "get_draft_preview", lambda svc, draft_id: preview)
+    monkeypatch.setattr(server.gmail_client, "send_draft", lambda svc, draft_id: sent.append(draft_id))
 
     result = server.gmail_send_draft("draft-1")
+    wrong = server.gmail_send_draft("draft-1", confirm_token="yes")
 
     assert result["status"] == "confirmation_required"
     assert result["draft_id"] == "draft-1"
+    assert result["preview"] == preview
+    assert result["account"] == "main@example.com"
     assert result["confirm_token"].startswith("gmail:")
     assert result["next_actions"][0]["arguments"] == {
         "draft_id": "draft-1",
         "confirm_token": result["confirm_token"],
+        "account": "main@example.com",
     }
+    assert wrong["status"] == "confirmation_required"
+    assert wrong["message"].startswith("confirm_token does not match this draft.")
+    assert sent == []
 
 
 def test_gmail_send_draft_sends_existing_draft_with_confirm_token(monkeypatch) -> None:
@@ -124,7 +141,7 @@ def test_gmail_send_draft_error_uses_structured_envelope(monkeypatch) -> None:
     assert result["error_class"] == "RuntimeError"
     assert result["message"] == "draft not found"
     assert "draft_id" in result["names_correction"]
-    assert result["suggested_tool_calls"][0]["name"] == "gmail_create_draft"
+    assert result["suggested_tool_calls"] == []
 
 
 def test_gmail_label_error_uses_structured_envelope(monkeypatch) -> None:
@@ -140,7 +157,8 @@ def test_gmail_label_error_uses_structured_envelope(monkeypatch) -> None:
         "error_class": "LabelNotFound",
         "message": "Label not found: Missing",
         "names_correction": {"label": "Run gmail_list_labels and use one of the returned names."},
-        "suggested_tool_calls": [{"name": "gmail_list_labels", "args": {}}],
+        "suggested_tool_calls": [{"name": "gmail_list_labels", "args": {"account": "main@example.com"}}],
+        "account": "main@example.com",
     }
 
 
