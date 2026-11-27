@@ -11,7 +11,7 @@ Servers only read tokens. `python -m src.google_accounts login [email]` is the
 single place a token is created or widened, always with LOGIN_SCOPES, so one
 server can never narrow the scopes another relies on.
 
-This file is kept identical in drive-mcp and gmail-mcp.
+This file is kept identical in drive-mcp, gmail-mcp and gworkspace-mcp.
 """
 
 import json
