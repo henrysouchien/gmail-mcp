@@ -26,9 +26,8 @@ _IN_QUERY = "gmail_search_emails takes Gmail search operators in `query`"
 mcp = StrictFastMCP(
     "gmail-mcp",
     instructions=(
-        "Gmail and Google Contacts for every signed-in Google account. Use these "
-        "gmail_* tools when a task needs the user's email; other Gmail "
-        "connectors may reach only one account. "
+        "Gmail and Google Contacts tools. Call them only when the user's request "
+        "is about email or contacts. "
         + gmail_client.google_accounts.describe_accounts()
         + " Pass `account` (an email) to pick one; the default is used otherwise. "
         "Every result names its account, and an ID that is in the other account "
