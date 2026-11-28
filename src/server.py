@@ -26,13 +26,11 @@ _IN_QUERY = "gmail_search_emails takes Gmail search operators in `query`"
 mcp = StrictFastMCP(
     "gmail-mcp",
     instructions=(
-        "Gmail and Google Contacts tools. Call them only when the user's request "
-        "is about email or contacts. "
+        "Gmail and Google Contacts tools. "
         + gmail_client.google_accounts.describe_accounts()
-        + " Pass `account` (an email) to pick one; the default is used otherwise. "
-        "Every result names its account, and an ID that is in the other account "
-        "is answered with the exact call to make. Look up people's addresses "
-        "with gmail_search_contacts."
+        + " Each tool takes an optional `account` email; the default account is "
+        "used otherwise. Every result names its account, and an ID that is in "
+        "the other account is answered with the exact call to make."
     ),
     synonyms={
         **dict.fromkeys(
